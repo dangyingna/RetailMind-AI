@@ -1,0 +1,76 @@
+name: retailmind
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: retailmind-mysql
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${DB_NAME:-retailmind_ai}
+      MYSQL_USER: ${DB_USER:-retailmind}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+08:00
+    volumes:
+      - mysql_data:/var/lib/mysql
+      # 首次启动会自动执行 01_schema.sql、02_seed.sql
+      - ../backend/sql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - retailmind
+
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: retailmind-backend
+    restart: always
+    env_file:
+      - .env
+    environment:
+      # 容器内通过服务名访问数据库，覆盖 .env 里的 127.0.0.1
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      TZ: Asia/Shanghai
+    depends_on:
+      mysql:
+        condition: service_healthy
+    volumes:
+      # 上传文档、向量索引持久化，重建容器不丢
+      - backend_data:/app/data
+    expose:
+      - "8000"
+    networks:
+      - retailmind
+
+  web:
+    image: nginx:1.27-alpine
+    container_name: retailmind-web
+    restart: always
+    ports:
+      # 公网 IP 的 80 端口直接访问
+      - "80:80"
+    volumes:
+      - ../frontend/dist:/usr/share/nginx/html:ro
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - backend
+    networks:
+      - retailmind
+
+volumes:
+  mysql_data:
+  backend_data:
+
+networks:
+  retailmind:
+    driver: bridge
